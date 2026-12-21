@@ -1,0 +1,34 @@
+# Maintainer: Gilles (gillesgillespie) - https://github.com/corp-0
+pkgname=pudu-launcher-bin
+pkgver=@PKGVER@
+pkgrel=@PKGREL@
+pkgdesc="Official launcher for Unitystation (prebuilt release)"
+arch=('x86_64')
+url="https://github.com/unitystation/PuduLauncher"
+license=('MIT')
+depends=(
+  'cairo'
+  'dbus'
+  'libgcc'
+  'gdk-pixbuf2'
+  'glib2'
+  'glibc'
+  'gtk3'
+  'hicolor-icon-theme'
+  'libsoup3'
+  'webkit2gtk-4.1'
+)
+provides=("pudu-launcher=${pkgver}")
+conflicts=('pudu-launcher')
+options=('!strip' '!debug')
+source=(
+  "${url}/releases/download/v${pkgver}/linux-pudu-launcher${pkgver}-amd64-no-updater.deb"
+  "LICENSE-${pkgver}::https://raw.githubusercontent.com/unitystation/PuduLauncher/v${pkgver}/LICENSE"
+)
+sha256sums=('SKIP'
+            'SKIP')
+
+package() {
+  bsdtar -xf data.tar.gz -C "${pkgdir}"
+  install -Dm644 "LICENSE-${pkgver}" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

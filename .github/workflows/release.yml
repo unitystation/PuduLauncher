@@ -121,3 +121,14 @@ jobs:
               shell: bash
               run: |
                   gh release upload "v${{ steps.tauri.outputs.appVersion }}" "${{ matrix.portable_name }}" --clobber
+
+            - name: build and upload deb without updater (Linux only)
+              if: matrix.platform == 'ubuntu-22.04'
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  VERSION: ${{ steps.tauri.outputs.appVersion }}
+              run: |
+                  npx tauri build --bundles deb --features no-updater --config '{"bundle":{"createUpdaterArtifacts":false}}'
+                  asset="linux-pudu-launcher${VERSION}-amd64-no-updater.deb"
+                  cp "src-tauri/target/release/bundle/deb/pudu-launcher_${VERSION}_amd64.deb" "$asset"
+                  gh release upload "v${VERSION}" "$asset" --clobber

@@ -1,0 +1,82 @@
+name: aur
+
+# Publishes pudu-launcher-bin to the AUR when a release leaves draft.
+# Run it by hand to retry, or with a higher pkgrel to ship a packaging-only fix.
+
+on:
+    release:
+        types:
+            - published
+    workflow_dispatch:
+        inputs:
+            version:
+                description: Released version, without the leading v
+                required: true
+            pkgrel:
+                description: Package revision
+                default: "1"
+
+permissions:
+    contents: read
+
+concurrency: aur
+
+jobs:
+    publish:
+        if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        container: archlinux:base-devel
+        env:
+            TAG: ${{ github.event.release.tag_name || inputs.version }}
+            PKGREL: ${{ inputs.pkgrel || '1' }}
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - name: install packaging tools
+              run: |
+                  pacman -Syu --noconfirm --needed git openssh pacman-contrib
+                  useradd -m builder
+                  echo "builder ALL=(ALL) NOPASSWD: /usr/bin/pacman" > /etc/sudoers.d/builder
+
+            - uses: actions/checkout@v4
+
+            - name: prepare package
+              run: |
+                  install -d -o builder /tmp/package
+                  runuser -u builder -- bash tools/aur/prepare-package.sh "${TAG#v}" "$PKGREL" /tmp/package
+
+            - name: build and install package
+              run: |
+                  cd /tmp/package
+                  runuser -u builder -- makepkg --syncdeps --install --noconfirm
+                  for binary in /usr/bin/pudu-launcher /usr/bin/pudu-launcher-sidecar; do
+                      libraries=$(ldd "$binary")
+                      echo "$libraries"
+                      if grep -q "not found" <<< "$libraries"; then
+                          exit 1
+                      fi
+                  done
+
+            - name: push to AUR
+              env:
+                  AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+              run: |
+                  install -d -m 700 /tmp/ssh
+                  (umask 077 && printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > /tmp/ssh/key)
+                  echo "aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN" > /tmp/ssh/known_hosts
+                  export GIT_SSH_COMMAND="ssh -i /tmp/ssh/key -o IdentitiesOnly=yes -o UserKnownHostsFile=/tmp/ssh/known_hosts -o StrictHostKeyChecking=yes"
+
+                  git clone ssh://aur@aur.archlinux.org/pudu-launcher-bin.git /tmp/aur
+                  cp /tmp/package/PKGBUILD /tmp/package/.SRCINFO /tmp/aur/
+                  cd /tmp/aur
+                  git add PKGBUILD .SRCINFO
+                  if git diff --cached --quiet; then
+                      echo "AUR package is already up to date"
+                      exit 0
+                  fi
+                  git config user.name "github-actions[bot]"
+                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                  git commit -m "chore: release ${TAG#v}-$PKGREL"
+                  git push origin HEAD:master
