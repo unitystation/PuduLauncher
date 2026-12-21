@@ -8,14 +8,14 @@ namespace PuduLauncher.ContentScanning;
 
 internal static class CodeScanProcess
 {
-    internal static async Task<bool> ScanAsync(string runDirectory, string runtimeIdentifier, string managedDirectory, IReadOnlySet<string> goodFileNames, Action<string> log, CancellationToken ct)
+    internal static async Task<bool> ScanAsync(string runDirectory, string runtimeIdentifier, string untrustedDirectory, string trustedDirectory, Action<string> log, CancellationToken ct)
     {
         string platform = GetPlatformName(runtimeIdentifier);
 
         try
         {
             string buildDirectory = Path.Combine(runDirectory, "build");
-            PrepareBuild(managedDirectory, goodFileNames, buildDirectory, runDirectory, platform, ct);
+            PrepareBuild(untrustedDirectory, trustedDirectory, buildDirectory, runDirectory, platform, ct);
 
             string executableDirectory = Path.Combine(runDirectory, runtimeIdentifier);
             string executablePath = Path.Combine(executableDirectory, GetExecutableName(runtimeIdentifier));
@@ -82,23 +82,20 @@ internal static class CodeScanProcess
         };
     }
 
-    internal static void PrepareBuild(string managedDirectory, IReadOnlySet<string> goodFileNames, string buildDirectory, string runDirectory, string platform, CancellationToken ct)
+    internal static void PrepareBuild(string untrustedDirectory, string trustedDirectory, string buildDirectory, string runDirectory, string platform, CancellationToken ct)
     {
         string stagedManagedDirectory = platform == "Mac"
             ? Path.Combine(buildDirectory, "Mac.app", "Contents", "Resources", "Data", "Managed")
             : Path.Combine(buildDirectory, "Unitystation_Data", "Managed");
-        CopyDirectory(managedDirectory, stagedManagedDirectory, ct);
-        string goodDirectory = Path.Combine(runDirectory, "MissingAssemblies", platform);
-        Directory.CreateDirectory(goodDirectory);
-        // Upstream uses the filenames in this directory as its trusted-file set.
-        foreach (string file in Directory.EnumerateFiles(managedDirectory, "*.dll"))
-        {
-            ct.ThrowIfCancellationRequested();
-            if (goodFileNames.Contains(Path.GetFileName(file)))
-            {
-                File.Copy(file, Path.Combine(goodDirectory, Path.GetFileName(file)), overwrite: true);
-            }
-        }
+        CopyDirectory(untrustedDirectory, stagedManagedDirectory, ct);
+        CopyDirectory(trustedDirectory, stagedManagedDirectory, ct);
+        CopyDirectory(trustedDirectory, Path.Combine(runDirectory, "MissingAssemblies", platform), ct);
+        DisableTrustByNameSubstring(runDirectory);
+    }
+
+    private static void DisableTrustByNameSubstring(string runDirectory)
+    {
+        File.WriteAllText(Path.Combine(runDirectory, "FilesToMoveToManaged.json"), "[]");
     }
 
     internal static async Task<bool> ReadResultAsync(string reportPath, int exitCode, Action<string> log, CancellationToken ct)

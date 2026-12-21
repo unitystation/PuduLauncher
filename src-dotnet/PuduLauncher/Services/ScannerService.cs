@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.IO.Compression;
+using System.Text.Json;
 using PuduLauncher.Constants;
 using PuduLauncher.ContentScanning;
 using PuduLauncher.Services.Interfaces;
@@ -9,65 +10,113 @@ namespace PuduLauncher.Services;
 public class ScannerService(
     IHttpClientFactory httpClientFactory,
     IEnvironmentService environmentService,
-    IErrorDisplayServer errorDisplayServer,
     ILogger<ScannerService> logger) : IScannerService
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _goodFilesLocks =
         new(StringComparer.OrdinalIgnoreCase);
 
-    public async Task<bool> ScanInstallationAsync(string installPath, string goodFileVersion, CancellationToken ct)
+    public async Task<bool> InstallBuildAsync(string archivePath, string installPath, string declaredGoodFileVersion,
+        CancellationToken ct)
     {
-        string? managedDir = FindManagedDirectory(installPath);
-        if (managedDir == null)
-        {
-            logger.LogWarning("No managed directory found in {Path}, skipping code scan", installPath);
-            return true;
-        }
-
-        using HttpClient client = httpClientFactory.CreateClient();
-        HashSet<string> goodFileNames = await GetGoodFileNamesAsync(goodFileVersion, ct);
-        logger.LogInformation("Good files loaded: {Count} trusted DLLs for version {Version}",
-            goodFileNames.Count, goodFileVersion);
-
-        string runtimeIdentifier = environmentService.GetRuntimeIdentifier();
-        var scanner = new CodeScanClient(client, Path.Combine(environmentService.GetUserdataDirectory(), "CodeScan"), runtimeIdentifier);
-        return await scanner.ScanAsync(managedDir, goodFileNames, message => logger.LogInformation("[CodeScan] {Message}", message), ct);
-    }
-
-    private async Task<HashSet<string>> GetGoodFileNamesAsync(string goodFileVersion, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(goodFileVersion))
-        {
-            logger.LogWarning("No good file version specified, all DLLs will be scanned");
-            return [];
-        }
-
+        string stagingDirectory = installPath + ".staging";
+        string untrustedDirectory = installPath + ".untrusted";
+        DeleteDirectoryIfExists(stagingDirectory);
+        DeleteDirectoryIfExists(untrustedDirectory);
         try
         {
-            string goodFilesDir = await DownloadGoodFilesAsync(goodFileVersion, ct);
-            string? goodManagedDir = FindManagedDirectory(goodFilesDir);
-            if (goodManagedDir == null)
+            logger.LogInformation("Extracting build to {Path}", stagingDirectory);
+            await ZipFile.ExtractToDirectoryAsync(archivePath, stagingDirectory, ct);
+
+            string platform = environmentService.GetPlatformName();
+            string dataDirectory = ForkBuild.PrepareDataDirectory(stagingDirectory, platform);
+            string goodFileVersion = await ResolveGoodFileVersionAsync(declaredGoodFileVersion, dataDirectory);
+
+            string goodFilesDirectory = await DownloadGoodFilesAsync(goodFileVersion, ct);
+            string trustedDirectory = FindManagedDirectory(goodFilesDirectory)
+                ?? throw new CodeScanningException($"Good files {goodFileVersion} have no Managed directory.");
+            HashSet<string> trustedNames = GetFileNames(trustedDirectory);
+            logger.LogInformation("Good files loaded: {Count} trusted DLLs for version {Version}",
+                trustedNames.Count, goodFileVersion);
+
+            ForkBuild.TakeOutUntrustedAssemblies(dataDirectory, untrustedDirectory, trustedNames, ct);
+            ForkBuild.StripNativeCode(stagingDirectory, ct);
+
+            bool scanPassed = await ScanAsync(untrustedDirectory, trustedDirectory, ct);
+            if (!scanPassed) return false;
+
+            ForkBuild.Assemble(dataDirectory, untrustedDirectory, stagingDirectory, goodFilesDirectory, ct);
+            DeleteDirectoryIfExists(installPath);
+            Directory.Move(stagingDirectory, installPath);
+            return true;
+        }
+        finally
+        {
+            DeleteDirectoryIfExists(stagingDirectory);
+            DeleteDirectoryIfExists(untrustedDirectory);
+        }
+    }
+
+    public async Task<bool> IsAllowedGoodFileVersionAsync(string goodFileVersion)
+    {
+        try
+        {
+            using HttpClient client = httpClientFactory.CreateClient();
+            string json = await client.GetStringAsync(Api.AllowedGoodFilesUrl);
+
+            using JsonDocument doc = JsonDocument.Parse(json);
+            foreach (JsonElement element in doc.RootElement.EnumerateArray())
             {
-                logger.LogWarning("No managed directory found in good files, all DLLs will be scanned");
-                return [];
+                if (element.GetString() == goodFileVersion) return true;
             }
 
-            return new DirectoryInfo(goodManagedDir)
-                .GetFiles("*.dll")
-                .Select(f => f.Name)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return false;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception ex)
         {
-            logger.LogError(ex, "Failed to download good files for version {Version}, all DLLs will be scanned",
-                goodFileVersion);
-            _ = errorDisplayServer.ShowExceptionAsync(
-                ex,
-                source: "scanner-service.download-good-files",
-                userMessage: "Could not download trusted good files. A full scan will be used instead.",
-                code: "GOOD_FILES_DOWNLOAD_FAILED",
-                isTransient: true);
-            return [];
+            logger.LogError(ex, "Failed to validate GoodFileVersion: {Version}", goodFileVersion);
+            return false;
+        }
+    }
+
+    private async Task<string> ResolveGoodFileVersionAsync(string declaredGoodFileVersion, string dataDirectory)
+    {
+        string? goodFileVersion = string.IsNullOrWhiteSpace(declaredGoodFileVersion)
+            ? ForkBuild.ReadGoodFileVersion(dataDirectory)
+            : declaredGoodFileVersion;
+        if (string.IsNullOrWhiteSpace(goodFileVersion))
+            throw new CodeScanningException("The build does not declare a GoodFileVersion.");
+        if (!await IsAllowedGoodFileVersionAsync(goodFileVersion))
+            throw new CodeScanningException($"GoodFileVersion {goodFileVersion} is not on the allow list.");
+        return goodFileVersion;
+    }
+
+    private async Task<bool> ScanAsync(string untrustedDirectory, string trustedDirectory, CancellationToken ct)
+    {
+        using HttpClient client = httpClientFactory.CreateClient();
+        string runtimeIdentifier = environmentService.GetRuntimeIdentifier();
+        string cacheDirectory = Path.Combine(environmentService.GetUserdataDirectory(), "CodeScan");
+        var scanner = new CodeScanClient(client, cacheDirectory, runtimeIdentifier);
+        return await scanner.ScanAsync(untrustedDirectory, trustedDirectory,
+            message => logger.LogInformation("[CodeScan] {Message}", message), ct);
+    }
+
+    private static HashSet<string> GetFileNames(string directory)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string file in Directory.GetFiles(directory, "*.dll"))
+            names.Add(Path.GetFileName(file));
+        return names;
+    }
+
+    private void DeleteDirectoryIfExists(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Failed to clean up directory: {Path}", path);
         }
     }
 
