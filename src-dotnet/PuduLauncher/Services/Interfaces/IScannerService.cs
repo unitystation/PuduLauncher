@@ -2,5 +2,6 @@ namespace PuduLauncher.Services.Interfaces;
 
 public interface IScannerService
 {
-    Task<bool> ScanInstallationAsync(string installPath, string goodFileVersion, CancellationToken ct);
+    Task<bool> InstallBuildAsync(string archivePath, string installPath, string declaredGoodFileVersion, CancellationToken ct);
+    Task<bool> IsAllowedGoodFileVersionAsync(string goodFileVersion);
 }
