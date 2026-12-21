@@ -34,24 +34,29 @@ public sealed class CodeScanProcessTests : IDisposable
     [InlineData("Windows", "Unitystation_Data/Managed")]
     [InlineData("Linux", "Unitystation_Data/Managed")]
     [InlineData("Mac", "Mac.app/Contents/Resources/Data/Managed")]
-    public void PrepareBuild_AdaptsLayoutAndKeepsTrustedFilesOutOfScan(string platform, string relativeManagedPath)
+    public void PrepareBuild_TrustsOnlyCdnFiles(string platform, string relativeManagedPath)
     {
-        string managed = Path.Combine(_root, "Original.app", "Managed");
-        Directory.CreateDirectory(managed);
-        File.WriteAllText(Path.Combine(managed, "Trusted.dll"), "trusted dependency");
-        File.WriteAllText(Path.Combine(managed, "Content.dll"), "scan me");
-        File.WriteAllText(Path.Combine(managed, "Content.pdb"), "symbols");
+        string untrusted = Path.Combine(_root, "untrusted");
+        string trusted = Path.Combine(_root, "trusted");
+        Directory.CreateDirectory(untrusted);
+        Directory.CreateDirectory(trusted);
+        File.WriteAllText(Path.Combine(untrusted, "Content.dll"), "scan me");
+        File.WriteAllText(Path.Combine(untrusted, "Mirror.dll"), "fork copy");
+        File.WriteAllText(Path.Combine(trusted, "Mirror.dll"), "cdn copy");
         string runDirectory = Path.Combine(_root, "run");
+        Directory.CreateDirectory(runDirectory);
+        File.WriteAllText(Path.Combine(runDirectory, "FilesToMoveToManaged.json"), "[\"Content\"]");
         string buildDirectory = Path.Combine(runDirectory, "build");
 
-        CodeScanProcess.PrepareBuild(managed, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "trusted.DLL" }, buildDirectory, runDirectory, platform, CancellationToken.None);
+        CodeScanProcess.PrepareBuild(untrusted, trusted, buildDirectory, runDirectory, platform, CancellationToken.None);
 
-        Assert.True(File.Exists(Path.Combine(buildDirectory, relativeManagedPath, "Content.dll")));
-        Assert.True(File.Exists(Path.Combine(buildDirectory, relativeManagedPath, "Trusted.dll")));
+        string stagedManaged = Path.Combine(buildDirectory, relativeManagedPath);
+        Assert.Equal("scan me", File.ReadAllText(Path.Combine(stagedManaged, "Content.dll")));
+        Assert.Equal("cdn copy", File.ReadAllText(Path.Combine(stagedManaged, "Mirror.dll")));
         string trustedDirectory = Path.Combine(runDirectory, "MissingAssemblies", platform);
-        Assert.Equal("trusted dependency", File.ReadAllText(Path.Combine(trustedDirectory, "Trusted.dll")));
+        Assert.Equal("cdn copy", File.ReadAllText(Path.Combine(trustedDirectory, "Mirror.dll")));
         Assert.Single(Directory.GetFiles(trustedDirectory));
-        Assert.Equal(3, Directory.GetFiles(managed).Length);
+        Assert.Equal("[]", File.ReadAllText(Path.Combine(runDirectory, "FilesToMoveToManaged.json")));
     }
 
     public void Dispose()

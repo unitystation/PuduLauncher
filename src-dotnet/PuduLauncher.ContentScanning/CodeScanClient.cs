@@ -31,11 +31,11 @@ public sealed class CodeScanClient(HttpClient httpClient, string cacheDirectory,
         }
     }
 
-    public async Task<bool> ScanAsync(string managedDirectory, IReadOnlySet<string> goodFileNames,
+    public async Task<bool> ScanAsync(string untrustedDirectory, string trustedDirectory,
         Action<string> log, CancellationToken ct)
     {
         string runDirectory = await CopyLatestScannerAsync(log, ct);
-        return await CodeScanProcess.ScanAsync(runDirectory, runtimeIdentifier, managedDirectory, goodFileNames, log, ct);
+        return await CodeScanProcess.ScanAsync(runDirectory, runtimeIdentifier, untrustedDirectory, trustedDirectory, log, ct);
     }
 
     private async Task<string> CopyLatestScannerAsync(Action<string> log, CancellationToken ct)

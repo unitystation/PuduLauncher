@@ -1,9 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.IO.Compression;
-using System.Text.Json;
 using PuduLauncher.Abstractions.Interfaces;
-using PuduLauncher.Constants;
 using PuduLauncher.Models.Events;
 using PuduLauncher.Models.Installations;
 using PuduLauncher.Services.Interfaces;
@@ -25,7 +22,30 @@ public class DownloadService(
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(onInstalledAsync);
+        ThrowIfRequestIsIncomplete(request);
 
+        logger.LogInformation("Starting download for {ForkName} v{BuildVersion} from {Url}",
+            request.ForkName, request.BuildVersion, request.DownloadUrl);
+
+        string key = DownloadKey(request.ForkName, request.BuildVersion);
+        if (IsDownloadInProgress(key))
+        {
+            logger.LogWarning("Download already in progress: {ForkName} v{BuildVersion}",
+                request.ForkName, request.BuildVersion);
+            return;
+        }
+
+        await ThrowIfGoodFileVersionIsNotAllowedAsync(request);
+
+        Download download = CreateDownload(request);
+        CancellationTokenSource cts = TrackDownload(key, download);
+        await PublishStateChangedAsync(download);
+
+        _ = Task.Run(() => ExecuteDownloadPipelineAsync(download, onInstalledAsync, cts.Token), cts.Token);
+    }
+
+    private static void ThrowIfRequestIsIncomplete(DownloadStartRequest request)
+    {
         if (string.IsNullOrWhiteSpace(request.ForkName))
         {
             throw new InvalidOperationException("Download request fork name is required");
@@ -45,49 +65,44 @@ public class DownloadService(
         {
             throw new InvalidOperationException("Download request install path is required");
         }
+    }
 
-        logger.LogInformation("Starting download for {ForkName} v{BuildVersion} from {Url}",
-            request.ForkName, request.BuildVersion, request.DownloadUrl);
+    private bool IsDownloadInProgress(string key)
+    {
+        return _downloads.TryGetValue(key, out Download? existing) && IsActive(existing);
+    }
 
-        string forkName = request.ForkName;
-        int buildVersion = request.BuildVersion;
-        string goodFileVersion = request.GoodFileVersion;
-        string key = DownloadKey(forkName, buildVersion);
+    private async Task ThrowIfGoodFileVersionIsNotAllowedAsync(DownloadStartRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.GoodFileVersion)) return;
 
-        if (_downloads.TryGetValue(key, out Download? existing) &&
-            existing.State is DownloadState.InProgress or DownloadState.Extracting or DownloadState.Scanning)
+        bool isAllowed = await scannerService.IsAllowedGoodFileVersionAsync(request.GoodFileVersion);
+        if (!isAllowed)
         {
-            logger.LogWarning("Download already in progress: {ForkName} v{BuildVersion}", forkName, buildVersion);
-            return;
+            throw new InvalidOperationException(
+                $"Invalid GoodFileVersion: {request.GoodFileVersion} for {request.ForkName} v{request.BuildVersion}");
         }
+    }
 
-        if (!string.IsNullOrWhiteSpace(goodFileVersion))
+    private static Download CreateDownload(DownloadStartRequest request)
+    {
+        return new Download
         {
-            bool isValid = await ValidateGoodFileVersionAsync(goodFileVersion);
-            if (!isValid)
-            {
-                throw new InvalidOperationException(
-                    $"Invalid GoodFileVersion: {goodFileVersion} for {forkName} v{buildVersion}");
-            }
-        }
-
-        var download = new Download
-        {
-            ForkName = forkName,
-            BuildVersion = buildVersion,
+            ForkName = request.ForkName,
+            BuildVersion = request.BuildVersion,
             DownloadUrl = request.DownloadUrl,
-            GoodFileVersion = goodFileVersion,
+            GoodFileVersion = request.GoodFileVersion,
             InstallPath = request.InstallPath,
             State = DownloadState.InProgress
         };
+    }
 
+    private CancellationTokenSource TrackDownload(string key, Download download)
+    {
         var cts = new CancellationTokenSource();
         _downloads[key] = download;
         _cancellationTokens[key] = cts;
-
-        await PublishStateChangedAsync(download);
-
-        _ = Task.Run(() => ExecuteDownloadPipelineAsync(download, onInstalledAsync, cts.Token), cts.Token);
+        return cts;
     }
 
     public Task CancelDownloadAsync(string forkName, int buildVersion)
@@ -118,8 +133,13 @@ public class DownloadService(
     public List<Download> GetActiveDownloads()
     {
         return _downloads.Values
-            .Where(d => d.State is DownloadState.InProgress or DownloadState.Extracting or DownloadState.Scanning)
+            .Where(IsActive)
             .ToList();
+    }
+
+    private static bool IsActive(Download download)
+    {
+        return download.State is DownloadState.InProgress or DownloadState.Extracting or DownloadState.Scanning;
     }
 
     private async Task ExecuteDownloadPipelineAsync(
@@ -134,33 +154,19 @@ public class DownloadService(
         {
             await DownloadFileAsync(download, tempZipPath, ct);
 
-            download.State = DownloadState.Extracting;
+            download.State = DownloadState.Scanning;
             await PublishStateChangedAsync(download);
 
-            logger.LogInformation("Extracting to {Path}", download.InstallPath);
-            Directory.CreateDirectory(download.InstallPath);
-            ZipFile.ExtractToDirectory(tempZipPath, download.InstallPath, overwriteFiles: true);
-
-            if (!string.IsNullOrWhiteSpace(download.GoodFileVersion))
+            bool scanPassed = await scannerService.InstallBuildAsync(
+                tempZipPath, download.InstallPath, download.GoodFileVersion, ct);
+            if (!scanPassed)
             {
-                download.State = DownloadState.Scanning;
+                download.State = DownloadState.ScanFailed;
+                download.ErrorMessage = "Security scan failed. Assemblies contain disallowed code";
                 await PublishStateChangedAsync(download);
 
-                bool scanPassed = await scannerService.ScanInstallationAsync(download.InstallPath, download.GoodFileVersion, ct);
-                if (!scanPassed)
-                {
-                    download.State = DownloadState.ScanFailed;
-                    download.ErrorMessage = "Security scan faile. Assemblies contain disallowed code";
-                    await PublishStateChangedAsync(download);
-
-                    CleanupDirectory(download.InstallPath);
-                    return;
-                }
-            }
-            else
-            {
-                logger.LogInformation("Skipping code scan for {ForkName} v{BuildVersion} - We are downloading from Unitystation official CDN",
-                    download.ForkName, download.BuildVersion);
+                CleanupDirectory(download.InstallPath);
+                return;
             }
 
             var downloadedInstallation = new DownloadedInstallation
@@ -273,28 +279,6 @@ public class DownloadService(
 
         logger.LogInformation("Downloaded {Bytes} bytes for {ForkName} v{BuildVersion}",
             totalRead, download.ForkName, download.BuildVersion);
-    }
-
-    private async Task<bool> ValidateGoodFileVersionAsync(string goodFileVersion)
-    {
-        try
-        {
-            using HttpClient client = httpClientFactory.CreateClient();
-            string json = await client.GetStringAsync(Api.AllowedGoodFilesUrl);
-
-            using JsonDocument doc = JsonDocument.Parse(json);
-            foreach (JsonElement element in doc.RootElement.EnumerateArray())
-            {
-                if (element.GetString() == goodFileVersion) return true;
-            }
-
-            return false;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Failed to validate GoodFileVersion: {Version}", goodFileVersion);
-            return false;
-        }
     }
 
     private static string DownloadKey(string forkName, int buildVersion)
