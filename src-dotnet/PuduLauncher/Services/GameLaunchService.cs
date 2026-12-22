@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using PuduLauncher.Abstractions.Interfaces;
 using PuduLauncher.Models.Enums;
 using PuduLauncher.Models.Events;
@@ -24,17 +25,23 @@ public class GameLaunchService(
         var installation = installationService.GetInstallationById(installationId)
             ?? throw new InvalidOperationException($"Installation not found: {installationId}");
 
+        serverIp = string.IsNullOrWhiteSpace(serverIp) ? null : serverIp.Trim();
         string gameKey = $"{installation.ForkName}:{installation.BuildVersion}:{serverIp}:{serverPort}";
 
         try
         {
+            if (serverIp != null && !ServerAddress.IsValid(serverIp))
+            {
+                throw new InvalidOperationException($"Invalid server address: {serverIp}");
+            }
+
             string executable = FindExecutable(installation.InstallationPath)
                 ?? throw new InvalidOperationException(
                     $"Could not find executable in: {installation.InstallationPath}");
 
             EnsureExecutablePermissions(executable);
 
-            string arguments = BuildArguments(serverIp, serverPort);
+            List<string> arguments = BuildArguments(serverIp, serverPort);
             ProcessStartInfo? startInfo = environmentService.GetGameProcessStartInfo(executable, arguments);
 
             if (startInfo == null)
@@ -169,12 +176,17 @@ public class GameLaunchService(
         }
     }
 
-    private static string BuildArguments(string? serverIp, int? serverPort)
+    private static List<string> BuildArguments(string? serverIp, int? serverPort)
     {
-        if (string.IsNullOrWhiteSpace(serverIp)) return string.Empty;
+        if (serverIp == null) return [];
 
-        return serverPort.HasValue
-            ? $"--server {serverIp} --port {serverPort.Value}"
-            : $"--server {serverIp}";
+        List<string> arguments = ["--server", serverIp];
+        if (serverPort.HasValue)
+        {
+            arguments.Add("--port");
+            arguments.Add(serverPort.Value.ToString(CultureInfo.InvariantCulture));
+        }
+
+        return arguments;
     }
 }

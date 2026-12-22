@@ -7,33 +7,25 @@ namespace PuduLauncher.Tests.Services;
 public class EnvironmentServiceTests
 {
     [Fact]
-    public void GetGameProcessStartInfo_UsesExpectedFormatForCurrentEnvironment()
+    public void GetGameProcessStartInfo_KeepsServerAddressAsOneArgumentWithoutShell()
     {
+        const string address = "127.0.0.1; echo INJECTED; $(echo INJECTED)";
         var service = new EnvironmentService(NullLogger<EnvironmentService>.Instance);
-        CurrentEnvironment currentEnvironment = service.GetCurrentEnvironment();
 
-        var processStartInfo = service.GetGameProcessStartInfo("game.exe", "--foo bar");
+        var processStartInfo = service.GetGameProcessStartInfo("game.exe", ["--server", address]);
 
         Assert.NotNull(processStartInfo);
+        Assert.Empty(processStartInfo.Arguments);
 
-        switch (currentEnvironment)
+        if (service.GetCurrentEnvironment() == CurrentEnvironment.MacOsStandalone)
         {
-            case CurrentEnvironment.WindowsStandalone:
-                Assert.Equal("game.exe", processStartInfo!.FileName);
-                Assert.Equal("--foo bar", processStartInfo.Arguments);
-                break;
-            case CurrentEnvironment.MacOsStandalone:
-                Assert.Equal("/bin/bash", processStartInfo!.FileName);
-                Assert.Contains("open -a 'game.exe' --args --foo bar", processStartInfo.Arguments, StringComparison.Ordinal);
-                break;
-            case CurrentEnvironment.LinuxStandalone:
-            case CurrentEnvironment.LinuxFlatpak:
-                Assert.Equal("/bin/bash", processStartInfo!.FileName);
-                Assert.Contains("'game.exe' --args --foo bar", processStartInfo.Arguments, StringComparison.Ordinal);
-                break;
-            default:
-                throw new ArgumentOutOfRangeException();
+            Assert.Equal("open", processStartInfo.FileName);
+            Assert.Equal(["-a", "game.exe", "--args", "--server", address], processStartInfo.ArgumentList);
+            return;
         }
+
+        Assert.Equal("game.exe", processStartInfo.FileName);
+        Assert.Equal(["--server", address], processStartInfo.ArgumentList);
     }
 
     [Fact]

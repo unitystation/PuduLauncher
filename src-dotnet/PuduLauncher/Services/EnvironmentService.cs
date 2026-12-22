@@ -91,16 +91,16 @@ public class EnvironmentService: IEnvironmentService
         return _currentEnvironment == CurrentEnvironment.LinuxFlatpak;
     }
     
-    public ProcessStartInfo? GetGameProcessStartInfo(string executable, string arguments)
+    public ProcessStartInfo? GetGameProcessStartInfo(string executable, IReadOnlyList<string> arguments)
     {
         return _currentEnvironment switch
         {
-            CurrentEnvironment.WindowsStandalone
-                => new ProcessStartInfo(executable, $"{arguments}"),
             CurrentEnvironment.MacOsStandalone
-                => new ProcessStartInfo("/bin/bash", $"-c \" open -a '{executable}' --args {arguments}; \""),
-            CurrentEnvironment.LinuxStandalone or CurrentEnvironment.LinuxFlatpak
-                => new ProcessStartInfo("/bin/bash", $"-c \" '{executable}' --args {arguments}; \""),
+                => new ProcessStartInfo("open", ["-a", executable, "--args", .. arguments]),
+            CurrentEnvironment.WindowsStandalone
+                or CurrentEnvironment.LinuxStandalone
+                or CurrentEnvironment.LinuxFlatpak
+                => new ProcessStartInfo(executable, arguments),
             _ => null
         };
     }

@@ -56,7 +56,7 @@ internal sealed class TestEnvironmentService(
         return currentEnvironment == CurrentEnvironment.LinuxFlatpak;
     }
 
-    public ProcessStartInfo? GetGameProcessStartInfo(string executable, string arguments)
+    public ProcessStartInfo? GetGameProcessStartInfo(string executable, IReadOnlyList<string> arguments)
     {
         return null;
     }
