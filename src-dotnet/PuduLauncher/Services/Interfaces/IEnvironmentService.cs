@@ -36,6 +36,6 @@ public interface IEnvironmentService
     /// <summary>
     /// Builds ProcessStartInfo for starting the game executable with arguments.
     /// </summary>
-    ProcessStartInfo? GetGameProcessStartInfo(string executable, string arguments);
+    ProcessStartInfo? GetGameProcessStartInfo(string executable, IReadOnlyList<string> arguments);
 
 }

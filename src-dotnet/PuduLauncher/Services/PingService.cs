@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Net;
 using System.Net.NetworkInformation;
 using System.Text.RegularExpressions;
 using PuduLauncher.Models.Enums;
@@ -11,7 +10,7 @@ public partial class PingService(IEnvironmentService environmentService, ILogger
 {
     public async Task<string> GetPingAsync(string serverIp)
     {
-        if (Uri.CheckHostName(serverIp) != UriHostNameType.Dns && !IPAddress.TryParse(serverIp, out _))
+        if (!ServerAddress.IsValid(serverIp))
         {
             logger.LogError("Server has an invalid ip address '{ServerIp}', skipping ping", serverIp);
             return "Bad IP";
@@ -37,16 +36,14 @@ public partial class PingService(IEnvironmentService environmentService, ILogger
 
     private async Task<string> FlatpakGetPingTime(string serverIp)
     {
-        using Process pingSender = new()
+        using Process pingSender = new();
+        pingSender.StartInfo = new()
         {
-            StartInfo = new()
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                FileName = "ping",
-                Arguments = $"{serverIp} -c 1"
-            }
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            FileName = "ping",
+            Arguments = $"{serverIp} -c 1"
         };
 
         pingSender.Start();
