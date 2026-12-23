@@ -1,7 +1,8 @@
 import { BlogPost } from "../../../pudu/generated";
-import { AspectRatio, Card, CardContent, CardOverflow, Link, Stack, Typography } from "@mui/joy";
+import { AspectRatio, Box, Card, CardContent, CardOverflow, Link, Stack, Typography } from "@mui/joy";
 import { buildBlogPostUrl, formatBlogPostByline } from "../../../domain/news/blogPostPresentation";
 import { openExternalUrl } from "../../../utils/navigation/openExternalUrl";
+import BlogPostImage from "./BlogPostImage";
 
 export default function SmallBlogPostPreview(props: BlogPost) {
     const { author, imageUrl, slug, createDateTime, summary, title } = props;
@@ -22,7 +23,9 @@ export default function SmallBlogPostPreview(props: BlogPost) {
         >
             <CardOverflow>
                 <AspectRatio ratio="16/9">
-                    <img src={imageUrl!} loading="lazy" alt={title} />
+                    <Box>
+                        <BlogPostImage src={imageUrl!} alt={title} />
+                    </Box>
                 </AspectRatio>
             </CardOverflow>
             <CardContent>

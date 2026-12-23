@@ -97,7 +97,7 @@ export default function ServerCard(props: ServerCardProps) {
             </Stack>
 
             <LinearProgress
-                determinate={isDeterminate}
+                determinate={isDeterminate || !hasProgress}
                 variant="soft"
                 value={progressPercent}
                 color={actionVisual.color}

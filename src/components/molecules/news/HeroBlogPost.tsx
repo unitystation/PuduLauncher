@@ -1,7 +1,9 @@
 import { Box, Link, Stack, Typography } from "@mui/joy";
+import { AnimatePresence, motion } from "motion/react";
 import { BlogPost } from "../../../pudu/generated";
 import { buildBlogPostUrl, formatBlogPostByline } from "../../../domain/news/blogPostPresentation";
 import { openExternalUrl } from "../../../utils/navigation/openExternalUrl";
+import BlogPostImage from "./BlogPostImage";
 
 export default function HeroBlogPost(props: BlogPost) {
     const { imageUrl, summary, title, createDateTime, author, slug } = props;
@@ -21,18 +23,18 @@ export default function HeroBlogPost(props: BlogPost) {
             }}
             onClick={(event) => void openExternalUrl(event, blogPostUrl)}
         >
-            <Box
-                component="img"
-                src={imageUrl!}
-                alt={title}
-                sx={{
-                    position: "absolute",
-                    inset: 0,
-                    width: "100%",
-                    height: "100%",
-                    objectFit: "cover",
-                }}
-            />
+            <AnimatePresence initial={false}>
+                <motion.div
+                    key={imageUrl}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.5 }}
+                    style={{ position: "absolute", inset: 0 }}
+                >
+                    <BlogPostImage src={imageUrl!} alt={title} />
+                </motion.div>
+            </AnimatePresence>
             <Box
                 sx={{
                     position: "absolute",
