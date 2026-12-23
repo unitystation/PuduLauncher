@@ -1,5 +1,6 @@
 import { createContext, type PropsWithChildren, useContext, useEffect, useState } from "react";
 import { BlogApi, ChangelogApi, type BlogPost, type ChangelogEntry } from "../pudu/generated";
+import { useWindowFocus } from "../hooks/useWindowFocus";
 import { useFeedbackContext } from "./FeedbackContextProvider";
 
 const ROTATION_INTERVAL_MS = 8_000;
@@ -46,6 +47,7 @@ export function NewsContextProvider(props: PropsWithChildren) {
     const [isLoading, setIsLoading] = useState(true);
     const [isChangelogLoading, setIsChangelogLoading] = useState(true);
     const [isPaused, setIsPaused] = useState(false);
+    const isWindowFocused = useWindowFocus();
 
     const goToNext = () => {
         setActiveIndex((previous) => {
@@ -139,7 +141,7 @@ export function NewsContextProvider(props: PropsWithChildren) {
     }, [showError]);
 
     useEffect(() => {
-        if (posts.length < 2 || isPaused) {
+        if (posts.length < 2 || isPaused || !isWindowFocused) {
             return;
         }
 
@@ -148,7 +150,7 @@ export function NewsContextProvider(props: PropsWithChildren) {
         }, ROTATION_INTERVAL_MS);
 
         return () => window.clearInterval(intervalId);
-    }, [posts.length, isPaused]);
+    }, [posts.length, isPaused, isWindowFocused]);
 
     useEffect(() => {
         if (activeIndex >= posts.length) {

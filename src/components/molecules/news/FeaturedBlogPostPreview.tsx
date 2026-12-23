@@ -2,6 +2,7 @@ import { Box, Card, CardContent, CardOverflow, Link, Stack, Typography } from "@
 import { BlogPost } from "../../../pudu/generated";
 import { buildBlogPostUrl, formatBlogPostByline } from "../../../domain/news/blogPostPresentation";
 import { openExternalUrl } from "../../../utils/navigation/openExternalUrl";
+import BlogPostImage from "./BlogPostImage";
 
 export default function FeaturedBlogPostPreview(props: BlogPost) {
     const { author, imageUrl, slug, createDateTime, summary, title } = props;
@@ -22,18 +23,9 @@ export default function FeaturedBlogPostPreview(props: BlogPost) {
             }}
         >
             <CardOverflow sx={{ flex: "0 0 45%" }}>
-                <Box
-                    component="img"
-                    src={imageUrl!}
-                    loading="lazy"
-                    alt={title}
-                    sx={{
-                        width: "100%",
-                        height: "100%",
-                        objectFit: "cover",
-                        minHeight: 200,
-                    }}
-                />
+                <Box sx={{ width: "100%", height: "100%", minHeight: 200, display: "grid" }}>
+                    <BlogPostImage src={imageUrl!} alt={title} />
+                </Box>
             </CardOverflow>
             <CardContent>
                 <Stack spacing={1} justifyContent="center" sx={{ height: "100%" }}>
